@@ -1,0 +1,6 @@
+{
+  "name": "Resonance Jam",
+  "description": "Cross-device synchronized music and movie watch party studio with ultra-low-latency playback alignment, 3D spatial audio soundstage, and installable PWA support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,62 @@
+{
+  "rooms": [
+    {
+      "code": "83M5VS",
+      "name": "Localhost Test",
+      "mode": "music",
+      "hostClientId": "",
+      "hostLocked": false,
+      "queue": [
+        {
+          "id": "demo-amber-nocturne",
+          "title": "Amber Nocturne (Stereo Spatial Master)",
+          "subtitle": "Resonance Studio · 44.1 kHz Stereo",
+          "kind": "audio",
+          "sourceType": "sample",
+          "streamUrl": "/demo/amber-nocturne.mp3",
+          "artworkUrl": "/src/assets/images/studio_vinyl_cover_1797314776350.jpg",
+          "mimeType": "audio/mpeg",
+          "durationSec": 32,
+          "addedBy": "Studio Vault",
+          "addedAt": 1797395962267
+        },
+        {
+          "id": "demo-tube-warmth",
+          "title": "Vacuum Tube Harmonics",
+          "subtitle": "Analog Console · Binaural Test",
+          "kind": "audio",
+          "sourceType": "sample",
+          "streamUrl": "/demo/tube-warmth.mp3",
+          "artworkUrl": "/src/assets/images/ambient_lounge_art_1797314776815.jpg",
+          "mimeType": "audio/mpeg",
+          "durationSec": 28,
+          "addedBy": "Studio Vault",
+          "addedAt": 1797395962267
+        },
+        {
+          "id": "demo-cinema-reel",
+          "title": "Screening Room 01 — Acoustic Reel",
+          "subtitle": "720p H.264 · Cinema Soundstage",
+          "kind": "video",
+          "sourceType": "sample",
+          "streamUrl": "/demo/cinema-reel.mp4",
+          "artworkUrl": "/src/assets/images/cinema_reel_poster_1797314776876.jpg",
+          "mimeType": "video/mp4",
+          "durationSec": 18,
+          "addedBy": "Studio Vault",
+          "addedAt": 1797395962267
+        }
+      ],
+      "playback": {
+        "activeMediaId": "demo-amber-nocturne",
+        "isPlaying": false,
+        "anchorMediaTime": 0,
+        "anchorServerTime": 1797395962518,
+        "playbackRate": 1,
+        "sequence": 1
+      },
+      "messages": [],
+      "createdAt": 1797395962267
+    }
+  ]
+}
