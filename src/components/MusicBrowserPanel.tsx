@@ -7,6 +7,7 @@ interface MusicBrowserPanelProps {
   userName: string;
   canControl: boolean;
   onAddAndPlay: (item: MediaItem, playNow: boolean) => void;
+  liveSlot?: React.ReactNode;
 }
 
 type CatalogSource = 'audius' | 'itunes' | 'spotify';
@@ -24,6 +25,7 @@ export const MusicBrowserPanel: React.FC<MusicBrowserPanelProps> = ({
   userName,
   canControl,
   onAddAndPlay,
+  liveSlot,
 }) => {
   const [source, setSource] = useState<CatalogSource>('audius');
   const [query, setQuery] = useState('');
@@ -277,6 +279,7 @@ export const MusicBrowserPanel: React.FC<MusicBrowserPanelProps> = ({
 
   return (
     <div className="flex flex-col gap-4">
+      {liveSlot}
       {/* Source Tabs */}
       <div className="grid grid-cols-3 gap-1 rounded-xl border border-white/8 bg-[#0B0C0F] p-1">
         <button

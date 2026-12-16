@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Disc3, Headphones, ListMusic, LogOut, Radio, Share2, Users } from 'lucide-react';
 import { DEFAULT_SPATIAL_SETTINGS, sharedSpatialEngine } from './audio/spatialEngine';
 import { LobbyView } from './components/LobbyView';
+import { LiveStreamCard } from './components/LiveStreamCard';
 import { MediaStage } from './components/MediaStage';
 import { MusicBrowserPanel } from './components/MusicBrowserPanel';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
@@ -9,6 +10,7 @@ import { QrInviteModal } from './components/QrInviteModal';
 import { QueuePanel } from './components/QueuePanel';
 import { RoomMembersPanel } from './components/RoomMembersPanel';
 import { SpatialConsole } from './components/SpatialConsole';
+import { useLiveAudioStream } from './hooks/useLiveAudioStream';
 import { useSyncRoom } from './hooks/useSyncRoom';
 import type { MediaItem, RoomMode, SpatialSettings } from './types';
 
@@ -88,6 +90,10 @@ export default function App() {
     addMediaToQueue,
     removeMediaFromQueue,
     sendChatMessage,
+    sendLiveStart,
+    sendLiveStop,
+    sendLiveSignal,
+    registerLiveSignalHandler,
     showToast,
   } = useSyncRoom({
     roomCode: activeRoomCode,
@@ -138,6 +144,56 @@ export default function App() {
 
   const isHost = Boolean(room && room.hostClientId === clientId);
   const canControl = Boolean(room && (!room.hostLocked || isHost));
+
+  const handleStoredCapturedMedia = useCallback(
+    (item: MediaItem, playNow: boolean) => {
+      addMediaToQueue(item);
+      if (playNow) {
+        sendPlaybackCommand({ action: 'select', mediaId: item.id });
+        setMobileView('stage');
+        showToast(`Playing stored stream "${item.title}"`);
+      } else {
+        showToast(`Stored "${item.title}" in Jam Queue & Stream Store`);
+      }
+    },
+    [addMediaToQueue, sendPlaybackCommand, showToast]
+  );
+
+  const {
+    isBroadcasting,
+    broadcastKind,
+    liveError,
+    inputLevel,
+    livePeerState,
+    liveAudioBlocked,
+    liveVolume,
+    liveMuted,
+    isRecordingStream,
+    recordingSec,
+    isSavingCapture,
+    canRecordStream,
+    setLiveVolume,
+    setLiveMuted,
+    startBroadcast,
+    stopBroadcast,
+    resumeLiveAudio,
+    startCaptureRecording,
+    stopAndStoreCapture,
+  } = useLiveAudioStream({
+    roomCode: room?.code || null,
+    clientId,
+    userName,
+    participants: room?.participants || [],
+    liveBroadcast: room?.liveBroadcast || null,
+    canControl,
+    spatialSettings,
+    sendLiveStart,
+    sendLiveStop,
+    sendLiveSignal,
+    registerLiveSignalHandler,
+    onSpatialReadyChange: setSpatialReady,
+    onStoredMedia: handleStoredCapturedMedia,
+  });
 
   // Media Session API for Android lock-screen & Windows hardware media keys
   useEffect(() => {
@@ -428,12 +484,33 @@ export default function App() {
                 playback={room.playback}
                 mediaRef={mediaRef}
                 canControl={canControl}
+                isHost={isHost}
                 hostLocked={room.hostLocked}
                 autoplayBlocked={autoplayBlocked}
                 latencyMs={telemetry.latencyMs}
                 driftMs={telemetry.driftMs}
                 spatialReady={spatialReady}
+                liveBroadcast={room.liveBroadcast || null}
+                isBroadcasting={isBroadcasting}
+                livePeerState={livePeerState}
+                liveAudioBlocked={liveAudioBlocked}
+                liveVolume={liveVolume}
+                liveMuted={liveMuted}
+                isRecordingStream={isRecordingStream}
+                recordingSec={recordingSec}
+                isSavingCapture={isSavingCapture}
+                canRecordStream={canRecordStream}
                 onUnlockAutoplay={unlockAutoplay}
+                onResumeLiveAudio={() => {
+                  void resumeLiveAudio();
+                }}
+                onLiveVolumeChange={setLiveVolume}
+                onLiveMutedChange={setLiveMuted}
+                onStopBroadcast={stopBroadcast}
+                onStartRecording={startCaptureRecording}
+                onStopAndStoreRecording={() => {
+                  void stopAndStoreCapture(undefined, false);
+                }}
                 onPlayPause={(shouldPlay, curTime) => {
                   sendPlaybackCommand({
                     action: shouldPlay ? 'play' : 'pause',
@@ -511,6 +588,35 @@ export default function App() {
                   userName={userName}
                   canControl={canControl}
                   onAddAndPlay={handleCatalogAddAndPlay}
+                  liveSlot={
+                    <LiveStreamCard
+                      userName={userName}
+                      canControl={canControl}
+                      isHost={isHost}
+                      liveBroadcast={room.liveBroadcast || null}
+                      isBroadcasting={isBroadcasting}
+                      broadcastKind={broadcastKind}
+                      inputLevel={inputLevel}
+                      liveError={liveError}
+                      isRecordingStream={isRecordingStream}
+                      recordingSec={recordingSec}
+                      isSavingCapture={isSavingCapture}
+                      canRecordStream={canRecordStream}
+                      activeItem={activeItem}
+                      onStartBroadcast={(kind) => {
+                        void startBroadcast(kind);
+                      }}
+                      onStopBroadcast={stopBroadcast}
+                      onStartRecording={startCaptureRecording}
+                      onStopAndStoreRecording={stopAndStoreCapture}
+                      onUseStoredStream={(item, playNow) => {
+                        if (room.liveBroadcast && (isBroadcasting || isHost)) {
+                          stopBroadcast();
+                        }
+                        handleCatalogAddAndPlay(item, playNow);
+                      }}
+                    />
+                  }
                 />
               )}
 

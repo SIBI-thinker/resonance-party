@@ -81,7 +81,10 @@ export class SpatialAudioEngine {
   private masterGain: GainNode | null = null;
   private lastPresetImpulse: SpatialPreset | null = null;
 
-  public attach(mediaEl: HTMLMediaElement, settings: SpatialSettings): boolean {
+  private connectedStream: MediaStream | null = null;
+  private activeStreamSource: MediaStreamAudioSourceNode | null = null;
+
+  private ensureGraph(): boolean {
     if (typeof window === 'undefined') return false;
     const AudioCtx =
       window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -123,7 +126,6 @@ export class SpatialAudioEngine {
       this.masterGain = this.ctx.createGain();
       this.masterGain.gain.value = 1;
 
-      // Routing: source -> bass -> vocal -> panner -> (dry + convolver/wet) -> compressor -> analyser -> master -> destination
       this.bassFilter.connect(this.vocalFilter);
       this.vocalFilter.connect(this.panner);
 
@@ -137,6 +139,11 @@ export class SpatialAudioEngine {
       this.analyser.connect(this.masterGain);
       this.masterGain.connect(this.ctx.destination);
     }
+    return true;
+  }
+
+  public attach(mediaEl: HTMLMediaElement, settings: SpatialSettings): boolean {
+    if (!this.ensureGraph() || !this.ctx || !this.bassFilter) return false;
 
     if (this.connectedEl !== mediaEl) {
       if (this.activeSource) {
@@ -156,13 +163,58 @@ export class SpatialAudioEngine {
           return false;
         }
       }
-      source.connect(this.bassFilter!);
+      source.connect(this.bassFilter);
       this.activeSource = source;
       this.connectedEl = mediaEl;
     }
 
+    if (this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(1, this.ctx.currentTime, 0.02);
+    }
     this.applySettings(settings);
     return true;
+  }
+
+  public attachStream(stream: MediaStream, settings: SpatialSettings, gainLevel = 1): boolean {
+    if (!this.ensureGraph() || !this.ctx || !this.bassFilter) return false;
+
+    if (this.connectedStream !== stream) {
+      this.detachStream();
+      try {
+        const streamSource = this.ctx.createMediaStreamSource(stream);
+        streamSource.connect(this.bassFilter);
+        this.activeStreamSource = streamSource;
+        this.connectedStream = stream;
+      } catch {
+        return false;
+      }
+    }
+
+    if (this.masterGain) {
+      this.masterGain.gain.setTargetAtTime(Math.max(0, Math.min(1.5, gainLevel)), this.ctx.currentTime, 0.02);
+    }
+    this.applySettings(settings);
+    return true;
+  }
+
+  public detachStream(): void {
+    if (this.activeStreamSource) {
+      try {
+        this.activeStreamSource.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      this.activeStreamSource = null;
+    }
+    this.connectedStream = null;
+    if (this.masterGain && this.ctx) {
+      this.masterGain.gain.setTargetAtTime(1, this.ctx.currentTime, 0.02);
+    }
+  }
+
+  public setMasterGain(level: number): void {
+    if (!this.masterGain || !this.ctx) return;
+    this.masterGain.gain.setTargetAtTime(Math.max(0, Math.min(1.5, level)), this.ctx.currentTime, 0.02);
   }
 
   public async resume(): Promise<boolean> {

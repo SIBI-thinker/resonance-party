@@ -148,6 +148,7 @@ function createRoomRecord(options: {
     },
     participants: [],
     messages: [],
+    liveBroadcast: null,
     createdAt: Date.now(),
     sockets: new Map(),
   };
@@ -233,6 +234,7 @@ function loadPersistedRooms(): void {
         },
         participants: [],
         messages: Array.isArray(saved.messages) ? saved.messages.slice(-100) : [],
+        liveBroadcast: null,
         createdAt: saved.createdAt || now,
         sockets: new Map(),
       };
@@ -276,6 +278,7 @@ function toRoomSnapshot(room: InternalRoom): RoomSnapshot {
     playback: room.playback,
     participants: room.participants,
     messages: room.messages,
+    liveBroadcast: room.liveBroadcast || null,
     createdAt: room.createdAt,
   };
 }
@@ -365,6 +368,7 @@ const ALLOWED_EXT_MIME: Record<string, { mime: string; kind: MediaKind }> = {
   '.flac': { mime: 'audio/flac', kind: 'audio' },
   '.mp4': { mime: 'video/mp4', kind: 'video' },
   '.webm': { mime: 'video/webm', kind: 'video' },
+  '.weba': { mime: 'audio/webm', kind: 'audio' },
   '.mov': { mime: 'video/quicktime', kind: 'video' },
   '.mkv': { mime: 'video/x-matroska', kind: 'video' },
 };
@@ -650,14 +654,23 @@ async function startServer(): Promise<void> {
       }
       const ext = path.extname(req.file.filename).toLowerCase();
       const mapped = ALLOWED_EXT_MIME[ext];
-      const kind: MediaKind =
-        mapped?.kind || (req.file.mimetype.startsWith('video/') ? 'video' : 'audio');
-      const mimeType = mapped?.mime || req.file.mimetype || (kind === 'video' ? 'video/mp4' : 'audio/mpeg');
+      const requestedAudio = req.body?.kind === 'audio' || req.file.mimetype.startsWith('audio/');
+      const kind: MediaKind = requestedAudio
+        ? 'audio'
+        : mapped?.kind || (req.file.mimetype.startsWith('video/') ? 'video' : 'audio');
+      const mimeType =
+        (requestedAudio && req.file.mimetype.startsWith('audio/') ? req.file.mimetype : undefined) ||
+        mapped?.mime ||
+        req.file.mimetype ||
+        (kind === 'video' ? 'video/mp4' : 'audio/mpeg');
       const cleanName = path
         .basename(req.file.originalname, path.extname(req.file.originalname))
         .replace(/[_-]+/g, ' ')
         .trim();
       const addedBy = typeof req.body?.addedBy === 'string' && req.body.addedBy.trim() ? req.body.addedBy.trim() : 'Host';
+      const parsedDuration = Number(req.body?.durationSec);
+      const durationSec =
+        Number.isFinite(parsedDuration) && parsedDuration > 0 ? Math.round(parsedDuration) : undefined;
 
       const item: MediaItem = {
         id: `up-${crypto.randomUUID()}`,
@@ -667,6 +680,7 @@ async function startServer(): Promise<void> {
         sourceType: 'upload',
         streamUrl: `/api/media/stream/${req.file.filename}`,
         mimeType,
+        durationSec,
         addedBy,
         addedAt: Date.now(),
         sizeBytes: req.file.size,
@@ -1365,6 +1379,72 @@ async function startServer(): Promise<void> {
         room.messages = [...room.messages.slice(-99), chatMsg];
         broadcastRoom(room, { type: 'chat:message', message: chatMsg });
         scheduleRoomsSave();
+        return;
+      }
+
+      if (msg.type === 'live:start') {
+        if (room.hostLocked && boundClientId !== room.hostClientId) {
+          sendJson(ws, { type: 'room:error', message: 'Live streaming is locked by the host.' });
+          return;
+        }
+        const now = Date.now();
+        // Pause active queued playback so live stream takes stage cleanly
+        if (room.playback.isPlaying) {
+          room.playback = {
+            ...room.playback,
+            anchorMediaTime: getCurrentMediaTime(room.playback, now),
+            anchorServerTime: now,
+            isPlaying: false,
+            sequence: room.playback.sequence + 1,
+          };
+          broadcastRoom(room, { type: 'playback:state', playback: room.playback, actorName });
+        }
+
+        const cleanLabel =
+          (typeof msg.sourceLabel === 'string' && msg.sourceLabel.trim().slice(0, 48)) ||
+          (msg.sourceKind === 'system' ? 'PC System Audio' : 'Device Audio');
+
+        room.liveBroadcast = {
+          broadcasterClientId: boundClientId,
+          broadcasterName: actorName,
+          broadcasterPlatform: actor?.platform || 'Web',
+          sourceKind: msg.sourceKind === 'system' ? 'system' : 'mic',
+          sourceLabel: cleanLabel,
+          startedAt: now,
+        };
+        broadcastRoom(room, { type: 'live:state', liveBroadcast: room.liveBroadcast });
+        const sysMsg = appendSystemMessage(room, `${actorName} started streaming ${cleanLabel}`);
+        broadcastRoom(room, { type: 'chat:message', message: sysMsg });
+        return;
+      }
+
+      if (msg.type === 'live:stop') {
+        if (!room.liveBroadcast) return;
+        if (
+          room.liveBroadcast.broadcasterClientId !== boundClientId &&
+          boundClientId !== room.hostClientId
+        ) {
+          return;
+        }
+        room.liveBroadcast = null;
+        broadcastRoom(room, { type: 'live:state', liveBroadcast: null });
+        const sysMsg = appendSystemMessage(room, `${actorName} ended live audio stream`);
+        broadcastRoom(room, { type: 'chat:message', message: sysMsg });
+        return;
+      }
+
+      if (msg.type === 'live:signal') {
+        const targetId = typeof msg.targetClientId === 'string' ? msg.targetClientId : '';
+        if (!targetId || targetId === boundClientId) return;
+        const targetSocket = room.sockets.get(targetId);
+        if (!targetSocket) return;
+        sendJson(targetSocket, {
+          type: 'live:signal',
+          fromClientId: boundClientId,
+          signalType: msg.signalType,
+          sdp: msg.sdp,
+          candidate: msg.candidate,
+        });
       }
     });
 
@@ -1378,6 +1458,11 @@ async function startServer(): Promise<void> {
         room.sockets.delete(boundClientId);
         const departed = room.participants.find((p) => p.clientId === boundClientId);
         room.participants = room.participants.filter((p) => p.clientId !== boundClientId);
+
+        if (room.liveBroadcast?.broadcasterClientId === boundClientId) {
+          room.liveBroadcast = null;
+          broadcastRoom(room, { type: 'live:state', liveBroadcast: null });
+        }
 
         if (room.hostClientId === boundClientId && room.participants.length > 0) {
           room.hostClientId = room.participants[0].clientId;

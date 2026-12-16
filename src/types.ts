@@ -82,6 +82,15 @@ export interface ChatMessage {
   kind: 'chat' | 'system' | 'reaction';
 }
 
+export interface LiveBroadcastState {
+  broadcasterClientId: string;
+  broadcasterName: string;
+  broadcasterPlatform: DevicePlatform;
+  sourceKind: 'system' | 'mic';
+  sourceLabel: string;
+  startedAt: number;
+}
+
 export interface RoomSnapshot {
   code: string;
   name: string;
@@ -92,7 +101,20 @@ export interface RoomSnapshot {
   playback: PlaybackState;
   participants: Participant[];
   messages: ChatMessage[];
+  liveBroadcast?: LiveBroadcastState | null;
   createdAt: number;
+}
+
+export type LiveSignalType = 'offer' | 'answer' | 'ice';
+
+export interface LiveSignalPayload {
+  sdp?: { type: 'offer' | 'answer' | 'pranswer' | 'rollback'; sdp?: string };
+  candidate?: {
+    candidate?: string;
+    sdpMid?: string | null;
+    sdpMLineIndex?: number | null;
+    usernameFragment?: string | null;
+  };
 }
 
 export type ClientToServerMessage =
@@ -116,7 +138,16 @@ export type ClientToServerMessage =
     }
   | { type: 'queue:add'; item: MediaItem }
   | { type: 'queue:remove'; mediaId: string }
-  | { type: 'chat:send'; text: string; kind?: 'chat' | 'reaction' };
+  | { type: 'chat:send'; text: string; kind?: 'chat' | 'reaction' }
+  | { type: 'live:start'; sourceKind: 'system' | 'mic'; sourceLabel: string }
+  | { type: 'live:stop' }
+  | {
+      type: 'live:signal';
+      targetClientId: string;
+      signalType: LiveSignalType;
+      sdp?: LiveSignalPayload['sdp'];
+      candidate?: LiveSignalPayload['candidate'];
+    };
 
 export type ServerToClientMessage =
   | { type: 'clock:pong'; t0: number; serverTime: number }
@@ -126,6 +157,14 @@ export type ServerToClientMessage =
   | { type: 'playback:state'; playback: PlaybackState; actorName?: string }
   | { type: 'queue:updated'; queue: MediaItem[]; activeMediaId: string | null }
   | { type: 'chat:message'; message: ChatMessage }
+  | { type: 'live:state'; liveBroadcast: LiveBroadcastState | null }
+  | {
+      type: 'live:signal';
+      fromClientId: string;
+      signalType: LiveSignalType;
+      sdp?: LiveSignalPayload['sdp'];
+      candidate?: LiveSignalPayload['candidate'];
+    }
   | { type: 'room:error'; message: string };
 
 export interface NetworkInfo {

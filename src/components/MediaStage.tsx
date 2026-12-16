@@ -1,21 +1,26 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Circle,
   Loader2,
   Lock,
   Maximize2,
+  Mic,
   Minimize2,
+  MonitorSpeaker,
   Music,
   Pause,
   Play,
+  Radio,
   RotateCcw,
   RotateCw,
   SkipBack,
   SkipForward,
+  Square,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { sharedSpatialEngine } from '../audio/spatialEngine';
-import type { MediaItem, PlaybackState } from '../types';
+import type { LiveBroadcastState, MediaItem, PlaybackState } from '../types';
 
 function formatTime(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return '00:00';
@@ -50,12 +55,29 @@ interface MediaStageProps {
   playback: PlaybackState;
   mediaRef: React.RefObject<HTMLMediaElement | null>;
   canControl: boolean;
+  isHost: boolean;
   hostLocked: boolean;
   autoplayBlocked: boolean;
   latencyMs: number;
   driftMs: number;
   spatialReady: boolean;
+  liveBroadcast: LiveBroadcastState | null;
+  isBroadcasting: boolean;
+  livePeerState: 'idle' | 'connecting' | 'connected';
+  liveAudioBlocked: boolean;
+  liveVolume: number;
+  liveMuted: boolean;
+  isRecordingStream: boolean;
+  recordingSec: number;
+  isSavingCapture: boolean;
+  canRecordStream: boolean;
   onUnlockAutoplay: () => void;
+  onResumeLiveAudio: () => void;
+  onLiveVolumeChange: (val: number) => void;
+  onLiveMutedChange: (muted: boolean) => void;
+  onStopBroadcast: () => void;
+  onStartRecording: () => void;
+  onStopAndStoreRecording: () => void;
   onPlayPause: (isPlaying: boolean, currentTime: number) => void;
   onSeek: (targetSec: number) => void;
   onRateChange: (rate: number) => void;
@@ -70,12 +92,29 @@ export const MediaStage: React.FC<MediaStageProps> = ({
   playback,
   mediaRef,
   canControl,
+  isHost,
   hostLocked,
   autoplayBlocked,
   latencyMs,
   driftMs,
   spatialReady,
+  liveBroadcast,
+  isBroadcasting,
+  livePeerState,
+  liveAudioBlocked,
+  liveVolume,
+  liveMuted,
+  isRecordingStream,
+  recordingSec,
+  isSavingCapture,
+  canRecordStream,
   onUnlockAutoplay,
+  onResumeLiveAudio,
+  onLiveVolumeChange,
+  onLiveMutedChange,
+  onStopBroadcast,
+  onStartRecording,
+  onStopAndStoreRecording,
   onPlayPause,
   onSeek,
   onRateChange,
@@ -307,9 +346,10 @@ export const MediaStage: React.FC<MediaStageProps> = ({
     toggleFullscreen,
   ]);
 
-  // Live Web Audio AnalyserNode visualizer for music stage
+  // Live Web Audio AnalyserNode visualizer for music stage & live WebRTC broadcast
   useEffect(() => {
-    if (!activeItem || activeItem.kind !== 'audio') return;
+    const showVisualizer = Boolean(liveBroadcast) || activeItem?.kind === 'audio';
+    if (!showVisualizer) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -325,6 +365,7 @@ export const MediaStage: React.FC<MediaStageProps> = ({
       ctx.clearRect(0, 0, w, h);
 
       const hasAudioData = spatialReady && sharedSpatialEngine.getFrequencyData(bins);
+      const isActiveMotion = Boolean(liveBroadcast) || playback.isPlaying;
       const barCount = 40;
       const gap = 4;
       const barW = (w - gap * (barCount - 1)) / barCount;
@@ -332,7 +373,7 @@ export const MediaStage: React.FC<MediaStageProps> = ({
       for (let i = 0; i < barCount; i++) {
         const raw = hasAudioData
           ? bins[i] / 255
-          : playback.isPlaying && !reducedMotion
+          : isActiveMotion && !reducedMotion
           ? 0.16 + 0.12 * Math.sin(Date.now() * 0.004 + i * 0.4)
           : 0.08;
         const barH = Math.max(4, raw * (h - 8));
@@ -353,7 +394,7 @@ export const MediaStage: React.FC<MediaStageProps> = ({
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, [activeItem, playback.isPlaying, spatialReady]);
+  }, [activeItem, liveBroadcast, playback.isPlaying, spatialReady]);
 
   const handleAssignRef = (el: HTMLMediaElement | null) => {
     mediaRef.current = el;
@@ -391,7 +432,59 @@ export const MediaStage: React.FC<MediaStageProps> = ({
           isFullscreen ? 'flex-1 min-h-0' : 'aspect-video'
         }`}
       >
-        {!activeItem ? (
+        {liveBroadcast ? (
+          <div
+            onDoubleClick={() => {
+              void toggleFullscreen();
+            }}
+            className="relative flex h-full w-full flex-col justify-between p-5 sm:p-8"
+          >
+            <div className="absolute inset-0 bg-[radial-gradient(circle_at_25%_35%,rgba(245,158,11,0.16),transparent_58%)]" />
+
+            <div className="relative z-10 flex flex-1 items-center gap-5 sm:gap-8">
+              <div className="relative flex h-24 w-24 shrink-0 items-center justify-center rounded-2xl border border-amber-500/35 bg-[#171A21] shadow-xl sm:h-36 sm:w-36 lg:h-44 lg:w-44">
+                {liveBroadcast.sourceKind === 'system' ? (
+                  <MonitorSpeaker className="h-10 w-10 text-amber-400 sm:h-14 sm:w-14" />
+                ) : (
+                  <Mic className="h-10 w-10 text-amber-400 sm:h-14 sm:w-14" />
+                )}
+              </div>
+
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[#9CA3AF]">
+                  <Radio className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                  <span className="font-medium text-amber-300">
+                    {isBroadcasting
+                      ? 'Broadcasting Live'
+                      : livePeerState === 'connected'
+                      ? 'Streaming Live'
+                      : 'Connecting Stream...'}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    {liveBroadcast.sourceKind === 'system' ? 'PC System / App Audio' : 'Mobile / Mic Input'}
+                  </span>
+                </div>
+                <h2 className="mt-1.5 truncate font-display text-xl font-bold text-[#F4F4F6] sm:text-2xl lg:text-3xl">
+                  {liveBroadcast.sourceLabel}
+                </h2>
+                <p className="mt-1 truncate text-sm text-[#9CA3AF]">
+                  Streamed by {liveBroadcast.broadcasterName} · 3D Spatial Soundstage
+                </p>
+              </div>
+            </div>
+
+            <div className="relative z-10 mt-4 h-14 w-full sm:h-20">
+              <canvas
+                ref={canvasRef}
+                width={640}
+                height={80}
+                className="h-full w-full"
+                aria-label="Live stream frequency spectrum"
+              />
+            </div>
+          </div>
+        ) : !activeItem ? (
           <div className="flex h-full flex-col items-center justify-center p-6 text-center">
             <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-white/10 bg-[#171A21]">
               <Music className="h-7 w-7 text-amber-400" />
@@ -400,7 +493,7 @@ export const MediaStage: React.FC<MediaStageProps> = ({
               Stage is Idle
             </h2>
             <p className="mt-1.5 max-w-sm text-sm text-[#9CA3AF]">
-              Upload a local audio or movie file, pick streaming music, or paste a stream URL to begin synced playback.
+              Upload a local audio or movie file, stream live audio from PC or mobile, or pick music from the rack.
             </p>
           </div>
         ) : activeItem.kind === 'video' ? (
@@ -562,9 +655,11 @@ export const MediaStage: React.FC<MediaStageProps> = ({
         )}
 
         {/* Fullscreen Top Exit Bar (visible in fullscreen when controls shown) */}
-        {isFullscreen && showFullscreenControls && activeItem && (
+        {isFullscreen && showFullscreenControls && (activeItem || liveBroadcast) && (
           <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center justify-between bg-gradient-to-b from-black/80 to-transparent p-4">
-            <p className="truncate text-sm font-medium text-white pr-4">{activeItem.title}</p>
+            <p className="truncate text-sm font-medium text-white pr-4">
+              {liveBroadcast ? liveBroadcast.sourceLabel : activeItem?.title}
+            </p>
             <button
               type="button"
               onClick={() => {
@@ -579,7 +674,7 @@ export const MediaStage: React.FC<MediaStageProps> = ({
         )}
 
         {/* Stream Buffering Indicator */}
-        {isBuffering && playback.isPlaying && !autoplayBlocked && activeItem && (
+        {!liveBroadcast && isBuffering && playback.isPlaying && !autoplayBlocked && activeItem && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-black/35">
             <div className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-[#0B0C0F]/90 px-4 py-2 text-xs font-medium text-[#F4F4F6] backdrop-blur-md">
               <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
@@ -589,7 +684,23 @@ export const MediaStage: React.FC<MediaStageProps> = ({
         )}
 
         {/* Mobile/Browser Autoplay Policy Unlock Overlay */}
-        {autoplayBlocked && activeItem && (
+        {liveBroadcast && !isBroadcasting && liveAudioBlocked && (
+          <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/75 p-4 text-center backdrop-blur-sm">
+            <p className="text-sm font-medium text-[#F4F4F6]">
+              Tap to listen to {liveBroadcast.broadcasterName}&apos;s live audio stream.
+            </p>
+            <button
+              type="button"
+              onClick={onResumeLiveAudio}
+              className="mt-3 inline-flex items-center gap-2 rounded-xl bg-amber-500 px-5 py-2.5 text-sm font-semibold text-neutral-950 transition hover:bg-amber-400 min-h-[44px]"
+            >
+              <Play className="h-4 w-4 fill-current" />
+              <span>Tap to Listen Live</span>
+            </button>
+          </div>
+        )}
+
+        {!liveBroadcast && autoplayBlocked && activeItem && (
           <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/75 p-4 text-center backdrop-blur-sm">
             <p className="text-sm font-medium text-[#F4F4F6]">
               Tap to unlock synchronized audio playback on this device.
@@ -616,8 +727,106 @@ export const MediaStage: React.FC<MediaStageProps> = ({
             : 'border-t border-white/8 bg-[#111318] p-4 sm:p-5'
         }
       >
-        {/* Timeline Scrub Bar with Buffered & Played Visual Track */}
-        <div className="flex items-center gap-3">
+        {liveBroadcast ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span className="font-mono-tabular inline-flex items-center gap-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-xs font-semibold text-amber-300">
+                <Radio className="h-3.5 w-3.5" />
+                <span>LIVE</span>
+              </span>
+              <span className="text-xs text-[#D1D5DB]">
+                {isBroadcasting
+                  ? `Streaming your ${liveBroadcast.sourceKind === 'system' ? 'PC audio' : 'mic'}`
+                  : `Listening to ${liveBroadcast.broadcasterName}`}
+              </span>
+
+              {canControl && canRecordStream && (
+                isRecordingStream ? (
+                  <button
+                    type="button"
+                    onClick={onStopAndStoreRecording}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-semibold text-neutral-950 transition hover:bg-amber-400 min-h-[44px]"
+                  >
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                    <span>Save Clip ({formatTime(recordingSec)})</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isSavingCapture}
+                    onClick={onStartRecording}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#171A21] px-3.5 py-2 text-xs font-medium text-[#F4F4F6] transition hover:bg-white/10 disabled:opacity-50 min-h-[44px]"
+                  >
+                    {isSavingCapture ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-400" />
+                    ) : (
+                      <Circle className="h-3.5 w-3.5 text-rose-400" />
+                    )}
+                    <span>{isSavingCapture ? 'Storing...' : 'Record to Jam'}</span>
+                  </button>
+                )
+              )}
+
+              {(isBroadcasting || isHost) && (
+                <button
+                  type="button"
+                  onClick={onStopBroadcast}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2 text-xs font-semibold text-rose-200 transition hover:bg-rose-500/25 min-h-[44px]"
+                >
+                  <Square className="h-3.5 w-3.5 fill-current" />
+                  <span>Stop Stream</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 sm:gap-3">
+              {!isBroadcasting && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onLiveMutedChange(!liveMuted)}
+                    aria-label={liveMuted ? 'Unmute live stream' : 'Mute live stream'}
+                    className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/8 bg-[#171A21] text-[#D1D5DB] hover:text-white"
+                  >
+                    {liveMuted || liveVolume === 0 ? (
+                      <VolumeX className="h-4 w-4" />
+                    ) : (
+                      <Volume2 className="h-4 w-4" />
+                    )}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.02}
+                    value={liveMuted ? 0 : liveVolume}
+                    aria-label="Live stream volume"
+                    onChange={(e) => {
+                      onLiveMutedChange(false);
+                      onLiveVolumeChange(Number(e.target.value));
+                    }}
+                    className="studio-slider w-24"
+                  />
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  void toggleFullscreen();
+                }}
+                title={isFullscreen ? 'Exit Fullscreen (F)' : 'Fullscreen (F)'}
+                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/8 bg-[#171A21] text-[#D1D5DB] hover:bg-[#1D212A] hover:text-white"
+              >
+                {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* Timeline Scrub Bar with Buffered & Played Visual Track */}
+            <div className="flex items-center gap-3">
           <span className="font-mono-tabular w-12 text-xs text-[#9CA3AF]">
             {formatTime(displayTime)}
           </span>
@@ -804,6 +1013,8 @@ export const MediaStage: React.FC<MediaStageProps> = ({
           </span>
           <span>Double-click stage for fullscreen</span>
         </div>
+          </>
+        )}
       </div>
     </section>
   );

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   ClientToServerMessage,
   DevicePlatform,
+  LiveSignalPayload,
+  LiveSignalType,
   MediaItem,
   PlaybackState,
   RoomSnapshot,
@@ -56,6 +58,14 @@ export function useSyncRoom(options: {
   const toastTimerRef = useRef<number | null>(null);
   const roomRef = useRef<RoomSnapshot | null>(null);
   const pendingBufferSyncRef = useRef(false);
+  const liveSignalHandlerRef = useRef<
+    ((msg: {
+      fromClientId: string;
+      signalType: LiveSignalType;
+      sdp?: LiveSignalPayload['sdp'];
+      candidate?: LiveSignalPayload['candidate'];
+    }) => void) | null
+  >(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -383,6 +393,21 @@ export function useSyncRoom(options: {
           return;
         }
 
+        if (msg.type === 'live:state') {
+          setRoom((prev) => (prev ? { ...prev, liveBroadcast: msg.liveBroadcast } : prev));
+          return;
+        }
+
+        if (msg.type === 'live:signal') {
+          liveSignalHandlerRef.current?.({
+            fromClientId: msg.fromClientId,
+            signalType: msg.signalType,
+            sdp: msg.sdp,
+            candidate: msg.candidate,
+          });
+          return;
+        }
+
         if (msg.type === 'room:error') {
           setErrorMsg(msg.message);
           showToast(msg.message);
@@ -461,6 +486,49 @@ export function useSyncRoom(options: {
     [sendWs]
   );
 
+  const sendLiveStart = useCallback(
+    (sourceKind: 'system' | 'mic', sourceLabel: string) => {
+      sendWs({ type: 'live:start', sourceKind, sourceLabel });
+    },
+    [sendWs]
+  );
+
+  const sendLiveStop = useCallback(() => {
+    sendWs({ type: 'live:stop' });
+  }, [sendWs]);
+
+  const sendLiveSignal = useCallback(
+    (
+      targetClientId: string,
+      signalType: LiveSignalType,
+      payload: LiveSignalPayload
+    ) => {
+      sendWs({
+        type: 'live:signal',
+        targetClientId,
+        signalType,
+        ...payload,
+      });
+    },
+    [sendWs]
+  );
+
+  const registerLiveSignalHandler = useCallback(
+    (
+      handler:
+        | ((msg: {
+            fromClientId: string;
+            signalType: LiveSignalType;
+            sdp?: LiveSignalPayload['sdp'];
+            candidate?: LiveSignalPayload['candidate'];
+          }) => void)
+        | null
+    ) => {
+      liveSignalHandlerRef.current = handler;
+    },
+    []
+  );
+
   const unlockAutoplay = useCallback(() => {
     const pb = playbackRef.current;
     if (pb) {
@@ -486,6 +554,10 @@ export function useSyncRoom(options: {
     addMediaToQueue,
     removeMediaFromQueue,
     sendChatMessage,
+    sendLiveStart,
+    sendLiveStop,
+    sendLiveSignal,
+    registerLiveSignalHandler,
     showToast,
   };
 }
